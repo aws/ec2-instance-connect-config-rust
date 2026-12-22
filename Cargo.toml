@@ -31,7 +31,7 @@ ssh-key = { version = "0.7", default-features = false, features = ["alloc"] }
 subtle = { version = "2", default-features = false }
 thiserror = { version = "2.0", default-features = false }
 ureq = { version = "3.5.2", default-features = false }
-x509-cert = { version = "0.2", default-features = false }
+x509-cert = { version = "0.3", default-features = false }
 x509-ocsp = { version = "0.2", default-features = false }
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
 
