@@ -1,0 +1,15 @@
+#Timestamp=2000000000
+#Instance=i-abcd1234
+#Caller=arn:aws:iam::123412341234:role/myrole
+#Request=1234abcd-1234-abcd-1234abcd1234
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA/D62fjdgNsQ4WwT4WGN7T8eKt1f8ku8LXvds80HLRT
+J/UdLbz/rP10sQgeu6jl8NdZliUSB/QJvZLohKjUE9QAec+islhluOYMox0RczgmcR/RMUy62K2/Ptcd4mw5WgZ5J5oIZvbk6JbpuPoyW8pbVUcQxc1O1vQI9bRqpJkwdv2HZSuWv18wOQIKic8p4cHQudqeQ661Ej7BV4XAFJv5FoQ1/6xoeMgEu7FBaAHkA8fK3sdXd0YqI8HVpsRFJ13xEkN1bR9+C9ZffUNq5Z2G0okFxzpN2TYIunV59kgaJxLyNfLPjIzT7D8kkZuj+d5ZF55QvvS3AtVDeaeAwkz4pCxvVqlH19JRsMp24rLkPOOLuvp/EpDVEBhuYYSQZg==
+
+#Timestamp=2000000001
+#Future=a new field
+#Instance=i-abcd1234
+#Caller=arn:aws:iam::123412341234:role/myrole
+#Request=1234abcd-1234-abcd-1234abcd1234
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA/D62fjdgNsQ4WwT4WGN7T8eKt1f8ku8LXvds80HLRT
+JAyZmowGKYcAxlV0KZmkodkbAO+bDfmAjbEHqCfQbikj/YqcVzQPy5ts0B8xPrw69GVn/0D6lwMN16nIhe6MIQB/Jewi6nBlFEPBeY+5vesejj2Qb04z1PKUJAyjpLXchWrEx26Lw6o2cO95YtIXIF89ESdquz62S8xrerKOIPtJwpbOEuo6gA3liMDJWNg0l00KTTIZd0NTqjsJpdVVx9iha7ijus/bfatNXLP3wepBGO5cWWF+w+3INEo7d/CZEcmSi5b/fh54A+wGY+cemowmazdfdMZzgo0d/kxrSSyU2yDHM7ECig/qqKOALXpB+7oTucq3yfxGLMBEqdnT6w==
+

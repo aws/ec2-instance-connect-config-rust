@@ -1,0 +1,23 @@
+{{!--
+cargo-about template for THIRD-PARTY-LICENSES (see about.toml).
+bin/make_sources.sh matches the two-space used_by lines, so keep their format.
+After the final {{/each}}, add a line like `  name version` followed by the licence text so bin/make_sources.sh skips that crate.
+--}}
+Third-party software in ec2-instance-connect
+
+This notice covers every crate in the vendor tarball.
+Each licence below is followed by the crates distributed under it.
+Crates that no build of the agent uses are listed at the end, each with its own
+licence files.
+{{#each licenses}}
+
+================================================================================
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+  {{crate.name}} {{crate.version}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

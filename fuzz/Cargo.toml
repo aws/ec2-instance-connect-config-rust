@@ -1,0 +1,55 @@
+[package]
+name = "ec2-instance-connect-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ec2-instance-connect = { path = ".." }
+rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
+x509-cert = { version = "0.2", default-features = false }
+
+# Kept out of the main workspace: fuzzing needs a nightly toolchain and a C++
+# compiler, neither of which the agent's own build may depend on.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "parse_records"
+path = "fuzz_targets/parse_records.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "validate_chain"
+path = "fuzz_targets/validate_chain.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "verify_staple"
+path = "fuzz_targets/verify_staple.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "verify_records"
+path = "fuzz_targets/verify_records.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "imds_responses"
+path = "fuzz_targets/imds_responses.rs"
+test = false
+doc = false
+bench = false

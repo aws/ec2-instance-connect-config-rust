@@ -1,0 +1,105 @@
+#!/bin/sh
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Before the payload, make sure the hidden system user ec2-instance-connect,
+# which sshd runs the agent as, exists and has no more access than it needs.
+# A new user gets the highest free user ID from 499 down to 200, below the IDs
+# macOS gives people's accounts, which start at 501, the primary group nobody
+# (-2), the shell /usr/bin/false and the home /var/empty. An existing user is
+# kept only when it is that user already, or the user the earlier package
+# made, whose primary group then changes from staff to nobody. Anything else
+# stops the install.
+
+name=ec2-instance-connect
+rec=/Users/$name
+
+stop() {
+    printf 'ec2-instance-connect: %s; not installing.\n' "$1" >&2
+    exit 1
+}
+
+# The checks read the running system.
+[ "${3:-/}" = / ] || stop "the package installs on the startup volume only"
+
+# A group that lists the name gives the user its access, even before the user
+# exists.
+groups=$(/usr/bin/dscl . -search /Groups GroupMembership "$name") || stop "could not search the local groups"
+groups=$(printf '%s\n' "$groups" | /usr/bin/awk -F '\t' 'NF > 1 { print $1 }') || stop "could not read the local groups"
+if [ -n "$groups" ]; then
+    printf '%s\n' "$groups" | while IFS= read -r g; do
+        printf 'ec2-instance-connect: the %s group lists %s; remove it with: sudo dscl . -delete "/Groups/%s" GroupMembership %s\n' "$g" "$name" "$g" "$name" >&2
+    done
+    stop "a local group lists $name"
+fi
+
+not_admin() { # the user is in neither the admin nor the wheel group
+    for g in admin wheel; do
+        [ "$(/usr/bin/dsmemberutil checkmembership -U "$name" -G "$g" 2>/dev/null)" = "user is not a member of the group" ] ||
+            return 1
+    done
+}
+
+# One attribute of the user, from $attrs. dscl prints IsHidden, which is not a
+# standard attribute, as dsAttrTypeNative:IsHidden.
+attr() {
+    printf '%s\n' "$attrs" | /usr/bin/awk -v k="$1:" '$1 == k || $1 == "dsAttrTypeNative:" k { print $2 }'
+}
+
+list=$(/usr/bin/dscl . -list /Users UniqueID) || stop "could not list the local users"
+attrs=$(/usr/bin/dscl . -read "$rec" UniqueID PrimaryGroupID UserShell NFSHomeDirectory IsHidden 2>/dev/null)
+case $? in
+    0)
+        uid=$(attr UniqueID)
+        shape="$uid $(attr PrimaryGroupID) $(attr UserShell) $(attr NFSHomeDirectory) $(attr IsHidden)"
+        case $shape in
+            '1001 20 /usr/bin/false /var/empty 1') legacy=1 ;;
+            *' -2 /usr/bin/false /var/empty 1') legacy=0 ;;
+            *) stop "the $name user is not the system user this package makes; inspect it with: dscl . -read $rec" ;;
+        esac
+        # 200 to 499 are the IDs this package gives, and 1001 the earlier package's.
+        case $uid in
+            1001 | [2-4][0-9][0-9]) ;;
+            *) stop "the $name user has the user ID ${uid:-none}, which neither this package nor the earlier package gives; inspect it with: dscl . -read $rec" ;;
+        esac
+        printf '%s\n' "$list" | /usr/bin/awk -v u="$uid" '$NF == u { n++ } END { exit n != 1 }' ||
+            stop "another user has the user ID $uid of the $name user"
+        admin_msg="the $name user is in the admin or wheel group, or that could not be checked; inspect it with: dsmemberutil checkmembership -U $name -G admin"
+        not_admin || stop "$admin_msg"
+        if [ "$legacy" = 1 ]; then
+            /usr/bin/dscl . -create "$rec" PrimaryGroupID -2 || stop "could not change the primary group of the $name user to nobody"
+            # Again with the new primary group, as for a new user.
+            if ! not_admin; then
+                /usr/bin/dscl . -create "$rec" PrimaryGroupID 20 ||
+                    printf 'ec2-instance-connect: could not change the primary group of the %s user back to staff; set it with: sudo dscl . -create %s PrimaryGroupID 20\n' "$name" "$rec" >&2
+                stop "$admin_msg"
+            fi
+        fi
+        exit 0
+        ;;
+    56) ;; # no such user
+    *) stop "could not read the $name user" ;;
+esac
+
+# The user ID is the last field, since a record name can hold spaces.
+uid=$(printf '%s\n' "$list" | /usr/bin/awk '{ used[$NF] = 1 }
+    END { for (u = 499; u >= 200; u--) if (!(u in used)) { print u; exit } }') || stop "could not pick a user ID"
+[ -n "$uid" ] || stop "no free user ID from 499 down to 200"
+# If a step fails, delete the user this run created, so the next install
+# creates it again instead of finding a half-made user.
+cleanup() {
+    /usr/bin/dscl . -delete "$rec" >/dev/null 2>&1 ||
+        printf 'ec2-instance-connect: could not delete the half-made %s user; delete it with: sudo dscl . -delete %s\n' "$name" "$rec" >&2
+}
+/usr/bin/dscl . -create "$rec" || stop "could not create the $name user"
+trap cleanup EXIT
+{
+    /usr/bin/dscl . -create "$rec" RealName "EC2 Instance Connect" &&
+        /usr/bin/dscl . -create "$rec" UniqueID "$uid" &&
+        /usr/bin/dscl . -create "$rec" PrimaryGroupID -2 &&
+        /usr/bin/dscl . -create "$rec" UserShell /usr/bin/false &&
+        /usr/bin/dscl . -create "$rec" NFSHomeDirectory /var/empty &&
+        /usr/bin/dscl . -create "$rec" IsHidden 1
+} || stop "could not set up the new $name user"
+not_admin || stop "the new $name user is in the admin or wheel group, or that could not be checked"
+trap - EXIT

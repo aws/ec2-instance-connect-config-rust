@@ -1,0 +1,109 @@
+#!/bin/sh
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Remove EC2 Instance Connect: the package's sshd drop-in, the agent, its
+# documents, the package receipt and this helper. Run as root, for example with
+# sudo. The ec2-instance-connect user stays, as the Linux packages keep theirs,
+# so its user ID is not given to another user. A drop-in that is not the
+# package's stays. If a step fails, the helper stays, so it can run again.
+
+say() {
+    printf 'ec2-instance-connect-uninstall: %s\n' "$1" >&2
+}
+
+if [ "$(/usr/bin/id -u)" != 0 ]; then
+    say "run as root, for example with sudo."
+    exit 1
+fi
+
+agent='/opt/aws/bin/eic_run_authorized_keys %u %f'
+usr=ec2-instance-connect
+cfg=/etc/ssh/sshd_config
+dir=/etc/ssh/sshd_config.d
+dropin=$dir/60-ec2-instance-connect.conf
+ours=$(printf 'AuthorizedKeysCommand %s\nAuthorizedKeysCommandUser %s' "$agent" "$usr")
+pkg=com.amazon.ec2-instance-connect.pkg
+
+# The package's drop-in is a regular file with exactly its two lines, with the
+# final newline this package writes or without it, as the earlier package
+# wrote it. Returns 0 if it is, 1 if not, and more than 1 if it could not be
+# read.
+is_ours() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    printf '%s\n' "$ours" | /usr/bin/cmp -s - "$1"
+    r=$?
+    [ "$r" = 1 ] || return "$r"
+    printf '%s' "$ours" | /usr/bin/cmp -s - "$1"
+}
+
+is_ours "$dropin"
+ours_rc=$?
+if [ "$ours_rc" -gt 1 ]; then
+    say "could not read $dropin; nothing was removed."
+    exit 1
+elif [ "$ours_rc" = 0 ]; then
+    # A site AuthorizedKeysCommand, in any block of sshd_config or any other
+    # drop-in, may run as the user the drop-in names, so removal stops before
+    # changing anything. Quotes and backslashes are dropped before the match,
+    # as sshd takes them away from a keyword, and so is a final carriage return.
+    found=0
+    for f in "$cfg" "$dir"/*; do
+        if [ ! -f "$f" ] || [ "$f" = "$dropin" ]; then continue; fi
+        hits=$(/usr/bin/awk -v q="'" '{ l = tolower($0); gsub(/["\\]/, "", l); gsub(q, "", l); sub(/\r$/, "", l) }
+            l ~ /^[ \t]*authorizedkeyscommand([ \t=]|$)/ && l !~ /^[ \t]*authorizedkeyscommand[ \t=]+none[ \t]*$/ { print FNR }' "$f") || {
+            say "could not read $f; nothing was removed."
+            exit 1
+        }
+        if [ -n "$hits" ]; then
+            for n in $hits; do say "$f:$n sets AuthorizedKeysCommand."; done
+            found=1
+        fi
+    done
+    if [ "$found" = 1 ]; then
+        say "the AuthorizedKeysCommand above may run as the $usr user that $dropin names. Give it its own AuthorizedKeysCommandUser, delete $dropin, check that its logins work, then run this helper again. Nothing was removed."
+        exit 1
+    fi
+    /bin/rm -f "$dropin" || {
+        say "could not delete $dropin; nothing else was removed."
+        exit 1
+    }
+elif [ -e "$dropin" ] || [ -L "$dropin" ]; then
+    say "kept $dropin, which is not the package's drop-in; if it still names the agent, remove those lines."
+fi
+
+status=0
+/bin/rm -f /opt/aws/bin/eic_run_authorized_keys || status=1
+doc=/opt/aws/share/doc/ec2-instance-connect
+if [ -L "$doc" ]; then
+    # Not the package's directory; the files it points to stay.
+    say "kept $doc, which is a symbolic link."
+elif [ -d "$doc" ]; then
+    /bin/rm -f "$doc/LICENSE" "$doc/NOTICE" "$doc/THIRD-PARTY-LICENSES" || status=1
+fi
+if [ -d "$doc" ] && [ ! -L "$doc" ] && ! /bin/rmdir "$doc" 2>/dev/null; then
+    if [ -n "$(/bin/ls -A "$doc")" ]; then
+        say "kept $doc, which holds other files."
+    else
+        say "could not delete $doc."
+        status=1
+    fi
+fi
+# The receipt goes only once the files are gone, so it still lists any that
+# a failed step left.
+if [ "$status" = 0 ]; then
+    if ! pkgs=$(/usr/sbin/pkgutil --pkgs); then
+        say "could not list the package receipts."
+        status=1
+    elif printf '%s\n' "$pkgs" | /usr/bin/grep -qxF "$pkg" && ! /usr/sbin/pkgutil --forget "$pkg" >/dev/null; then
+        say "could not forget the receipt $pkg."
+        status=1
+    fi
+fi
+# The helper goes last, so a failed step can run again.
+if [ "$status" = 0 ] && /bin/rm -f /opt/aws/bin/ec2-instance-connect-uninstall; then
+    echo "Removed EC2 Instance Connect. The $usr user was kept."
+    exit 0
+fi
+say "some steps failed; see the messages above, then run this helper again."
+exit 1

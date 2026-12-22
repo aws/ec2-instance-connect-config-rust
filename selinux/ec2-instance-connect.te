@@ -1,0 +1,20 @@
+policy_module(ec2-instance-connect, 3.0.0)
+
+# sshd runs the agent as its AuthorizedKeysCommand, in sshd's own domain. The
+# agent reads the instance metadata service at 169.254.169.254, port 80, which
+# is labelled http_port_t, so the domain may connect to ports with that label.
+gen_require(`
+	type sshd_t;
+	type http_port_t;
+	class tcp_socket name_connect;
+')
+allow sshd_t http_port_t:tcp_socket name_connect;
+
+# Newer OpenSSH policies run the AuthorizedKeysCommand from sshd_session_t.
+# The rule is optional, so the module also loads where that type is absent.
+optional_policy(`
+	gen_require(`
+		type sshd_session_t;
+	')
+	allow sshd_session_t http_port_t:tcp_socket name_connect;
+')

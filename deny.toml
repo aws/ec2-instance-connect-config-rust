@@ -1,0 +1,40 @@
+# cargo-deny configuration. Runs alongside cargo audit; both must pass. Every
+# suppression carries a rationale and a review date.
+
+[graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+
+[advisories]
+version = 2
+yanked = "deny"
+# Format: { id = "RUSTSEC-YYYY-NNNN", reason = "why it does not apply; review by YYYY-MM-DD" }
+# scripts/check.sh fails once a review date has passed.
+ignore = []
+
+[licenses]
+version = 2
+allow = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "Unicode-3.0"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+# Format: { crate = "name@version", reason = "why the duplicate is acceptable; review by YYYY-MM-DD" }
+# scripts/check.sh fails once a review date has passed.
+skip = [
+    { crate = "const-oid@0.9", reason = "x509-cert 0.2 and x509-ocsp 0.2 use const-oid 0.9; rsa 0.10 and the 0.14 elliptic curve crates use 0.10. x509-ocsp has no stable release on the newer line yet; move both then and remove this entry. Review by 2027-07-01." },
+    { crate = "der@0.7", reason = "x509-cert 0.2 and x509-ocsp 0.2 use der 0.7; rsa 0.10 and the 0.14 elliptic curve crates use 0.8. x509-ocsp has no stable release on the newer line yet; move both then and remove this entry. Review by 2027-07-01." },
+    { crate = "spki@0.7", reason = "x509-cert 0.2 and x509-ocsp 0.2 use spki 0.7; rsa 0.10 and the 0.14 elliptic curve crates use 0.8. x509-ocsp has no stable release on the newer line yet; move both then and remove this entry. Review by 2027-07-01." },
+    { crate = "syn@2", reason = "Compile-time only: the derive macros of der 0.7 use syn 2, those of thiserror and ssh-key use syn 3. Neither is linked into the binary. It goes when der 0.7 goes. Review by 2027-07-01." },
+]
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -1,0 +1,57 @@
+[package]
+name = "ec2-instance-connect"
+version = "3.0.0"
+edition = "2024"
+rust-version = "1.91"
+license = "Apache-2.0"
+publish = false
+description = "EC2 Instance Connect on-instance agent: the sshd AuthorizedKeysCommand that fetches and verifies temporary SSH public keys from the instance metadata service."
+
+[[bin]]
+name = "eic_run_authorized_keys"
+path = "src/main.rs"
+
+[lib]
+name = "ec2_instance_connect"
+path = "src/lib.rs"
+
+[dependencies]
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+const-oid = { version = "0.9", default-features = false, features = ["db"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+regex-lite = { version = "0.1", default-features = false, features = ["std", "string"] }
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
+rustls-native-certs = { version = "0.8", default-features = false }
+rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
+rustls-webpki = { version = "0.103", default-features = false }
+sha1 = { version = "0.11", default-features = false }
+sha2 = { version = "0.11", default-features = false, features = ["oid"] }
+ssh-key = { version = "0.7", default-features = false, features = ["alloc"] }
+subtle = { version = "2", default-features = false }
+thiserror = { version = "2.0", default-features = false }
+ureq = { version = "3.5.2", default-features = false }
+x509-cert = { version = "0.2", default-features = false }
+x509-ocsp = { version = "0.2", default-features = false }
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
+
+# Platform log sinks. Each is gated on its own operating system, because
+# cfg(unix) would also select the Linux sink on macOS.
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", default-features = false, features = ["process"] }
+syslog = { version = "7", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nix = { version = "0.32", default-features = false, features = ["syslog"] }
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+tempfile = { version = "3", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+overflow-checks = true

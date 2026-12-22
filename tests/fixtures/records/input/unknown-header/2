@@ -1,0 +1,6 @@
+#Timestamp=2000000001
+#Future=a new field
+#Instance=i-abcd1234
+#Caller=arn:aws:iam::123412341234:role/myrole
+#Request=1234abcd-1234-abcd-1234abcd1234
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA/D62fjdgNsQ4WwT4WGN7T8eKt1f8ku8LXvds80HLRT

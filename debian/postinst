@@ -1,0 +1,118 @@
+#!/bin/sh
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -e
+
+# The package's sshd drop-in, a conffile.
+dropin=/etc/ssh/sshd_config.d/60-ec2-instance-connect.conf
+# The agent sshd runs, and the user it runs it as.
+agent_path=/usr/share/ec2-instance-connect/eic_run_authorized_keys
+agent_user=ec2-instance-connect
+# The sshd that ssh.service runs, and tests with sshd -t.
+sshd=/usr/sbin/sshd
+
+# Whether the drop-in is new, by the version that the caller passes from
+# dpkg's arguments, as the case below says: none or below 3.0.0, as on a
+# fresh install, an install after purge and an upgrade from 1.1. A version
+# dpkg cannot compare counts as new. dpkg does not put back a drop-in the
+# administrator deleted.
+first_dropin() { [ -z "${1:-}" ] || ! dpkg --compare-versions "$1" ge 3.0.0; }
+# sshd's test modes need /run/sshd and a host key. Use the host's own keys, or
+# a throwaway key in $keyfile on a host that has none yet, as on an image
+# being built. ECDSA P-256 works with and without FIPS mode.
+sshd_runtime_dir() { [ -d /run/sshd ] || mkdir -m 0755 /run/sshd; }
+keyfile=
+prepare_sshd() {
+    sshd_runtime_dir || return 1
+    if ! ls /etc/ssh/ssh_host_*_key >/dev/null 2>&1; then
+        keydir=$(mktemp -d) || return 1
+        trap 'rm -rf "$keydir"' EXIT
+        ssh-keygen -q -t ecdsa -b 256 -N '' -f "$keydir/key" >/dev/null 2>&1 || return 1
+        keyfile=$keydir/key
+    fi
+}
+say() { printf 'ec2-instance-connect: %s\n' "$1" >&2; }
+
+# Whether sshd's files give the drop-in's command and user. Says why not, as
+# when sshd_config does not include the drop-ins, after sshd's own error if
+# it has one. sshd -T reads the files, not what a running sshd has loaded.
+check_active() {
+    if ! prepare_sshd; then
+        say "could not write /run/sshd, or a throwaway host key, for sshd's test mode, so the package cannot tell whether sshd reads $dropin."
+        return 1
+    fi
+    if ! t=$("$sshd" -T ${keyfile:+-h "$keyfile"}); then
+        say "sshd -T fails, so the package cannot tell whether sshd reads $dropin."
+        return 1
+    fi
+    if ! printf '%s\n' "$t" | grep -qxF "authorizedkeyscommand $agent_path %u %f" ||
+        ! printf '%s\n' "$t" | grep -qxF "authorizedkeyscommanduser $agent_user"; then
+        say "sshd -T gives another AuthorizedKeysCommand or AuthorizedKeysCommandUser than the package ships in $dropin. If that is not your edit, check that /etc/ssh/sshd_config includes /etc/ssh/sshd_config.d/*.conf."
+        return 1
+    fi
+}
+# Ask to restart a running sshd once sshd -t passes with the host's own keys,
+# as ssh.service runs it before it starts sshd. A policy-rc.d can deny the
+# request, and the restart can fail. Not when ssh.service would not start
+# sshd again.
+restart_sshd() {
+    why=
+    if ! command -v deb-systemd-invoke >/dev/null; then
+        why="deb-systemd-invoke is not installed"
+    elif [ -e /etc/ssh/sshd_not_to_be_run ]; then
+        why="/etc/ssh/sshd_not_to_be_run keeps ssh.service from starting sshd"
+    elif ! sshd_runtime_dir || ! "$sshd" -t >/dev/null; then
+        why="sshd -t fails with the host's own keys"
+    fi
+    if [ -n "$why" ]; then
+        say "not restarting sshd, since $why. $dropin applies once sshd restarts."
+    else
+        # As in debhelper's scripts, a failed restart does not fail the package.
+        deb-systemd-invoke try-restart ssh.service ||
+            say "sshd did not restart. See systemctl status ssh.service."
+    fi
+}
+
+# dpkg passes postinst configure the last version it configured, if any: none
+# on a fresh install and an install after purge, and on an install after
+# removal of a package that was only unpacked. A configure that failed and
+# runs again gets the same version, so it may ask for a restart again. The
+# abort calls do nothing.
+case "$1" in
+    configure)
+        # The 1.1 packages could enable or mask a host-key service that this
+        # package does not ship, under either of its names. Forget what the
+        # helper did, on every configure, since an earlier package that was
+        # only unpacked and then removed leaves no configured version behind.
+        # An administrator's mask stays.
+        if command -v deb-systemd-helper >/dev/null; then
+            for u in ec2-instance-connect-harvest-hostkeys.service ec2-instance-connect.service; do
+                deb-systemd-helper unmask "$u" >/dev/null 2>&1 || true
+                deb-systemd-helper purge "$u" >/dev/null 2>&1 || true
+            done
+        fi
+        if [ ! -e "$dropin" ]; then
+            say "$dropin was deleted, so sshd will not run EC2 Instance Connect once it restarts."
+        elif first_dropin "${2:-}" && [ -d /run/systemd/system ]; then
+            # The drop-in is new. On an upgrade from 1.1, dpkg has deleted its
+            # override of ssh.service, so systemd reloads first. A running
+            # sshd reads the drop-in once it restarts, so the package asks for
+            # a restart only when sshd's files give the drop-in's command and
+            # user; otherwise a running sshd keeps the options it has.
+            if ! systemctl daemon-reload; then
+                say "systemctl daemon-reload failed, so not restarting sshd. A running sshd keeps the options it has."
+            elif check_active; then
+                restart_sshd
+            else
+                say "not restarting sshd, so a running sshd keeps the options it has."
+            fi
+        else
+            check_active || :
+        fi
+    ;;
+esac
+
+#DEBHELPER#
+
+exit 0

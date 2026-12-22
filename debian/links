@@ -1,0 +1,5 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# The path that sshd configuration and the AWS user guide name.
+usr/libexec/ec2-instance-connect/eic_run_authorized_keys usr/share/ec2-instance-connect/eic_run_authorized_keys
