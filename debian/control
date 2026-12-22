@@ -1,0 +1,20 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+Source: ec2-instance-connect
+Section: net
+Priority: optional
+Maintainer: Amazon EC2 Instance Connect <ec2-instance-connect-open-source@amazon.com>
+Build-Depends: debhelper-compat (= 13), rustc-1.91, cargo-1.91, ca-certificates, openssh-client
+Standards-Version: 4.6.0
+Rules-Requires-Root: no
+
+Package: ec2-instance-connect
+Architecture: amd64 arm64
+Pre-Depends: adduser, openssh-server
+Depends: ${shlibs:Depends}, ${misc:Depends}, openssh-client, ca-certificates
+Description: EC2 Instance Connect agent for sshd
+ EC2 Instance Connect publishes temporary SSH public keys to an instance's
+ metadata service. This package installs the agent that sshd runs as its
+ AuthorizedKeysCommand: it fetches the keys published for the user, checks
+ that AWS signed them for this instance, and gives sshd only the keys that
+ pass.

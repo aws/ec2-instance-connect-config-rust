@@ -1,0 +1,214 @@
+#!/bin/sh
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -e
+
+# The override of ssh.service that the archive 1.1 packages ship. dpkg deletes
+# it on the upgrade.
+old=/lib/systemd/system/ssh.service.d/ec2-instance-connect.conf
+# The agent sshd runs, and the user it runs it as.
+agent_path=/usr/share/ec2-instance-connect/eic_run_authorized_keys
+agent_user=ec2-instance-connect
+# The sshd that ssh.service runs, and tests with sshd -t.
+sshd=/usr/sbin/sshd
+
+# The lines the 1.1 packages ship at $old. systemd reads %% as % and expands
+# $SSHD_OPTS.
+legacy() {
+    printf '%s\n' '[Service]' 'ExecStart=' \
+        "ExecStart=/usr/sbin/sshd -D -o \"AuthorizedKeysCommand $agent_path %%u %%f\" -o \"AuthorizedKeysCommandUser $agent_user\" \$SSHD_OPTS"
+}
+# Whether the drop-in is new, by the version that the caller passes from
+# dpkg's arguments, as the case below says: none or below 3.0.0, as on a
+# fresh install, an install after purge and an upgrade from 1.1. A version
+# dpkg cannot compare counts as new. dpkg does not put back a drop-in the
+# administrator deleted.
+first_dropin() { [ -z "${1:-}" ] || ! dpkg --compare-versions "$1" ge 3.0.0; }
+# Whether the agent's account has a UID from 1 to 999 and exactly one
+# non-root group, either ec2-instance-connect or nogroup, as adduser --system
+# makes it.
+system_account() {
+    entry=$(getent passwd "$agent_user") || return 1
+    uid=$(printf '%s\n' "$entry" | cut -d: -f3)
+    gid=$(printf '%s\n' "$entry" | cut -d: -f4)
+    for n in "$uid" "$gid"; do
+        case "$n" in ''|*[!0-9]*) return 1 ;; esac
+    done
+    [ "$uid" -ge 1 ] && [ "$uid" -le 999 ] && [ "$gid" -ge 1 ] || return 1
+    case "$(getent group "$gid" | cut -d: -f1)" in
+        "$agent_user"|nogroup) ;;
+        *) return 1 ;;
+    esac
+    groups=$(id -G "$agent_user" 2>/dev/null) || return 1
+    [ "$groups" = "$gid" ]
+}
+account_rule='a UID from 1 to 999, and its own group or nogroup, not GID 0, as its only group'
+# sshd's test modes need /run/sshd and a host key. Use the host's own keys, or
+# a throwaway key in $keyfile on a host that has none yet, as on an image
+# being built. ECDSA P-256 works with and without FIPS mode.
+sshd_runtime_dir() { [ -d /run/sshd ] || mkdir -m 0755 /run/sshd; }
+keyfile=
+prepare_sshd() {
+    sshd_runtime_dir || return 1
+    if ! ls /etc/ssh/ssh_host_*_key >/dev/null 2>&1; then
+        keydir=$(mktemp -d) || return 1
+        trap 'rm -rf "$keydir"' EXIT
+        ssh-keygen -q -t ecdsa -b 256 -N '' -f "$keydir/key" >/dev/null 2>&1 || return 1
+        keyfile=$keydir/key
+    fi
+}
+stop() { printf 'ec2-instance-connect: %s\n' "$1" >&2; exit 1; }
+
+# The drop-ins that Ubuntu's sshd_config includes.
+dropins='/etc/ssh/sshd_config.d/*.conf'
+# sshd's debug log as it reads its configuration. sshd ends each line with a
+# carriage return; only that one goes, since a file name can hold one too.
+# Returns 1 when sshd cannot read its configuration, with the log still
+# printed, and 3 when the log cannot be read. check_site runs it once, into
+# $log, for both of the checks below.
+sshd_log() {
+    rc=0
+    out=$("$sshd" -T -ddd ${keyfile:+-h "$keyfile"} 2>&1 >/dev/null) || rc=1
+    cr=$(printf '\r')
+    printf '%s\n' "$out" | LC_ALL=C sed "s/$cr\$//" || return 3
+    return "$rc"
+}
+log=
+# Whether $log has the record of the stock Include of the drop-ins,
+# "debug2: <file> line N: new include /etc/ssh/sshd_config.d/*.conf", which
+# sshd writes the same for the stock and the relative spelling. Another
+# Include can read the drop-in too, without this record.
+has_stock_include_record() {
+    printf '%s\n' "$log" | LC_ALL=C sed -n 's/^debug2: .* line [0-9]*: new include //p' |
+        LC_ALL=C grep -aqxF "$dropins"
+}
+# The files sshd may read, from $log, each once: sshd_config, the drop-ins
+# that Ubuntu's sshd_config includes, whether or not it still does, and each
+# file sshd's own debug log says it includes, at any depth and in any Match
+# block. Returns 2 when a log line holds the "line N: including" text twice,
+# as when a file name holds it, so the line names no one file. Returns 3 when
+# a step of the listing fails. The C locale keeps grep, sed and sort to bytes,
+# as file names are.
+sshd_files() {
+    # The start of a log line for an Include, up to the included file:
+    # "debug2: <file> line N: including ".
+    sep=' line [0-9]*: including '
+    rec="^debug2: .*$sep"
+    g=0
+    printf '%s\n' "$log" | LC_ALL=C grep -aq "$rec.*$sep" || g=$?
+    case "$g" in
+        0) return 2 ;;
+        1) ;;
+        *) return 3 ;;
+    esac
+    included=$(printf '%s\n' "$log" | LC_ALL=C sed -n "s/$rec//p") || return 3
+    {
+        printf '%s\n' /etc/ssh/sshd_config "$included"
+        # $dropins is a pattern; it stays as it is when it matches nothing.
+        # shellcheck disable=SC2086
+        for f in $dropins; do
+            if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\n' "$f"; fi
+        done
+    } | LC_ALL=C sort -u || return 3
+}
+# Stop when a file sshd reads may set AuthorizedKeysCommand,
+# AuthorizedKeysCommandUser or AuthorizedKeysCommandRunAs, in any block. The
+# drop-in would win over some of these and lose to others, and a user that a
+# Match block sets would run the agent for that block's logins. sshd -T gives
+# only the values outside Match blocks, so this searches every line that is
+# not a comment: with quotes and backslashes taken out, a line that names the
+# keyword in any case counts. It can stop for a line sshd would not take as
+# the setting. It relies on sshd's debug records as OpenSSH words them now,
+# and on file names without a newline. When sshd -T fails, the search still
+# runs over the files sshd's log names, then the install stops.
+check_site() {
+    prepare_sshd || stop "could not write /run/sshd, or a throwaway host key, for sshd's test mode."
+    log_rc=0
+    log=$(sshd_log) || log_rc=$?
+    case "$log_rc" in
+        0) failed= ;;
+        1)
+            printf '%s\n' "$log" | LC_ALL=C grep -av '^debug' >&2 || :
+            failed="sshd -T fails, so the package cannot tell which files sshd reads. Fix sshd's configuration, then install again." ;;
+        *) stop "could not read sshd's debug log." ;;
+    esac
+    rc=0
+    files=$(sshd_files) || rc=$?
+    case "$rc" in
+        0) ;;
+        2) stop "a file name in sshd's log holds the text \"line N: including\", so the package cannot tell which files sshd reads. Rename that file, then install again." ;;
+        *) stop "could not list the files sshd reads." ;;
+    esac
+    while IFS= read -r f; do
+        # The empty line when nothing is included.
+        [ -n "$f" ] || continue
+        unreadable="could not read $f, which sshd reads."
+        # Each step's status counts: only a search that ran and found
+        # nothing passes, so a file that is missing or cannot be read stops
+        # the install. grep reads the file as text in the C locale, so
+        # it never holds back lines it takes for binary data. Each line
+        # keeps its number, as "N:", for the message.
+        rc=0
+        lines=$(LC_ALL=C grep -an '' "$f") || rc=$?
+        [ "$rc" -le 1 ] || stop "$unreadable"
+        rc=0
+        lines=$(printf '%s\n' "$lines" | LC_ALL=C grep -av '^[0-9]*:[[:space:]]*#') || rc=$?
+        [ "$rc" -le 1 ] || stop "$unreadable"
+        # \042 is ", \047 is ' and \134 is a backslash.
+        lines=$(printf '%s\n' "$lines" | LC_ALL=C tr -d '\042\047\134') || stop "$unreadable"
+        rc=0
+        hit=$(printf '%s\n' "$lines" | LC_ALL=C grep -ai 'authorizedkeyscommand') || rc=$?
+        case "$rc" in
+            # ${hit%%:*} is the number of the first line found.
+            0) stop "$f:${hit%%:*} may set AuthorizedKeysCommand, AuthorizedKeysCommandUser or AuthorizedKeysCommandRunAs, which sshd would take in place of, or with, EC2 Instance Connect's. Inspect this line for a conflicting SSH key setting, then install again." ;;
+            1) ;;
+            *) stop "$unreadable" ;;
+        esac
+    done <<EOF
+$files
+EOF
+    if [ -n "$failed" ]; then stop "$failed"; fi
+}
+
+# dpkg passes preinst install no version on a fresh install and an install
+# after purge, and the removed version on an install after removal. It
+# passes preinst upgrade the version being replaced, on an upgrade and a
+# reinstall. The new version, which follows as $3, is not used. preinst
+# abort-upgrade does nothing. The checks of the 1.1 file, of sshd's files and
+# of the Include come before any change. The account check comes after
+# adduser, which makes the account when it is missing; a stop there leaves
+# that account, as purge does.
+case "$1" in
+    install|upgrade)
+        if first_dropin "${2:-}"; then
+            # preinst upgrade from 1.1: unpacking deletes its override, so an
+            # edit there would go, and a deleted one, which kept the agent
+            # off, would give way to the drop-in.
+            if [ "$1" = upgrade ]; then
+                if [ ! -e "$old" ] && [ ! -L "$old" ]; then
+                    stop "$old was deleted, so EC2 Instance Connect is off, and the upgrade would turn it on. Restore the file to upgrade, or keep the earlier package."
+                elif [ -L "$old" ] || [ ! -f "$old" ] || ! legacy | cmp -s - "$old"; then
+                    stop "$old has edits, which the upgrade would drop. Move them to /etc/systemd/system/ssh.service.d, restore the file, then upgrade."
+                fi
+            fi
+            check_site
+            # sshd ran the agent through 1.1's override, which unpacking
+            # deletes. Go ahead only with the stock Include of the drop-ins,
+            # which brings in the drop-in that takes its place.
+            if [ "$1" = upgrade ] && ! has_stock_include_record; then
+                stop "could not verify the stock Include of $dropins in sshd's log, so the upgrade stops while $old is still in place."
+            fi
+        fi
+        getent passwd "$agent_user" >/dev/null ||
+            adduser --system --disabled-login --shell /usr/sbin/nologin \
+                --no-create-home --home /nonexistent --quiet "$agent_user"
+        # sshd runs the agent as the account, so stop unless it has a UID from
+        # 1 to 999 and exactly one non-root group, its own or nogroup.
+        system_account || stop "sshd runs EC2 Instance Connect as the $agent_user account, which needs $account_rule. Fix the account, then install again."
+    ;;
+esac
+
+#DEBHELPER#
+
+exit 0

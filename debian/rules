@@ -1,0 +1,73 @@
+#!/usr/bin/make -f
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Ubuntu 22.04 and 24.04 ship Rust 1.75 as rustc, older than this crate needs.
+# The versioned 1.91 toolchain is packaged on 22.04, 24.04 and 26.04.
+export PATH := /usr/lib/rust-1.91/bin:$(PATH)
+export CARGO_HOME := $(CURDIR)/debian/cargo-home
+# Keep Cargo's output where debian/install and the clean target expect it.
+export CARGO_TARGET_DIR := $(CURDIR)/target
+CARGO := cargo --locked --offline
+
+# Keep debugging information and leave stripping to dh_strip, so a debug-symbol
+# package is made and DEB_BUILD_OPTIONS=nostrip keeps the symbols.
+export CARGO_PROFILE_RELEASE_STRIP := false
+export CARGO_PROFILE_RELEASE_DEBUG := true
+# The build directory differs between builds; keep it out of the binary, so
+# the package builds reproducibly. Cargo reads CARGO_ENCODED_RUSTFLAGS, when it
+# is set, in place of RUSTFLAGS, and splits RUSTFLAGS at spaces: pass the remap
+# as one encoded flag after any flags already given, so a build directory with
+# a space stays one argument. dh runs this file again for each override, with
+# the flags already set.
+eic_us := $(shell printf '\037')
+eic_space := $(subst ,, )
+eic_remap := --remap-path-prefix=$(CURDIR)=.
+ifneq (undefined,$(origin CARGO_ENCODED_RUSTFLAGS))
+eic_rustflags := $(CARGO_ENCODED_RUSTFLAGS)
+else
+eic_rustflags := $(subst $(eic_space),$(eic_us),$(strip $(RUSTFLAGS)))
+endif
+ifeq (,$(findstring $(eic_remap),$(eic_rustflags)))
+eic_rustflags := $(eic_rustflags)$(if $(eic_rustflags),$(eic_us))$(eic_remap)
+endif
+export CARGO_ENCODED_RUSTFLAGS := $(eic_rustflags)
+ifneq (,$(filter noopt,$(DEB_BUILD_OPTIONS)))
+export CARGO_PROFILE_RELEASE_OPT_LEVEL := 0
+endif
+ifneq (,$(filter parallel=%,$(DEB_BUILD_OPTIONS)))
+export CARGO_BUILD_JOBS := $(patsubst parallel=%,%,$(filter parallel=%,$(DEB_BUILD_OPTIONS)))
+export RUST_TEST_THREADS := $(CARGO_BUILD_JOBS)
+endif
+
+%:
+	dh $@
+
+# Crates come from vendor/, unpacked by bin/make_deb.sh, so the build needs no
+# network. Cargo reads a path in this file from the parent of the file's
+# directory, debian/, so no build path goes into it.
+# The recipes name CARGO_HOME by its path in the tree, so no build path goes
+# into shell text.
+override_dh_auto_configure:
+	mkdir -p debian/cargo-home
+	printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "../vendor"\n' > debian/cargo-home/config.toml
+
+override_dh_auto_build:
+	$(CARGO) build --release
+
+# dh already skips this target under DEB_BUILD_OPTIONS=nocheck; the guard keeps
+# that true when the target is run directly.
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	EIC_REQUIRE_SSH_KEYGEN=1 $(CARGO) test --release
+else
+	@true
+endif
+
+override_dh_auto_clean:
+	rm -rf target debian/cargo-home
+
+# dh_clean deletes *.orig files, but each vendored crate's checksum covers its
+# Cargo.toml.orig.
+override_dh_clean:
+	dh_clean -Xvendor/

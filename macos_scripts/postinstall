@@ -1,0 +1,100 @@
+#!/bin/sh
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Point sshd at the agent with a drop-in, unless sshd's configuration already
+# has an AuthorizedKeysCommand or AuthorizedKeysCommandUser line, or another
+# file is at the drop-in's path. launchd starts sshd for each connection, so
+# the drop-in applies from the next login and nothing is restarted. If sshd
+# would then not run the agent as its user, the new drop-in is removed again.
+# Leaving sshd unchanged still lets the install succeed, with the reason
+# printed. A new drop-in that cannot be removed again fails the install.
+
+agent='/opt/aws/bin/eic_run_authorized_keys %u %f'
+usr=ec2-instance-connect
+cfg=/etc/ssh/sshd_config
+dir=/etc/ssh/sshd_config.d
+dropin=$dir/60-ec2-instance-connect.conf
+ours=$(printf 'AuthorizedKeysCommand %s\nAuthorizedKeysCommandUser %s' "$agent" "$usr")
+
+say() {
+    printf 'ec2-instance-connect: %s\n' "$1" >&2
+}
+
+# The package's drop-in is a regular file with exactly its two lines, with the
+# final newline this package writes or without it, as the earlier package
+# wrote it. Returns 0 if it is, 1 if not, and more than 1 if it could not be
+# read.
+is_ours() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    printf '%s\n' "$ours" | /usr/bin/cmp -s - "$1"
+    r=$?
+    [ "$r" = 1 ] || return "$r"
+    printf '%s' "$ours" | /usr/bin/cmp -s - "$1"
+}
+
+# Whether sshd runs the agent as its user. sshd -G parses the configuration
+# and runs sshd's global checks without host keys, which a new Mac creates at
+# its first SSH connection; it does not evaluate Match blocks.
+active() {
+    out=$(/usr/sbin/sshd -G 2>&1) || { say "sshd -G failed: $out"; return 1; }
+    # macOS 26 and later print the keywords in mixed case, earlier ones in
+    # lower case.
+    [ "$(printf '%s\n' "$out" | /usr/bin/awk 'tolower($1) == "authorizedkeyscommand" { sub(/^[^ ]+ /, ""); print }')" = "$agent" ] &&
+        [ "$(printf '%s\n' "$out" | /usr/bin/awk 'tolower($1) == "authorizedkeyscommanduser" { print $2 }')" = "$usr" ]
+}
+
+new=0
+if [ -e "$dropin" ] || [ -L "$dropin" ]; then
+    is_ours "$dropin"
+    case $? in
+        0) ;;
+        1) say "$dropin is not the package's drop-in, so it and sshd are unchanged."; exit 0 ;;
+        *) say "could not read $dropin, so it and sshd are unchanged."; exit 0 ;;
+    esac
+else
+    # Site settings in any block, in sshd_config and every drop-in, even one
+    # that sshd does not read. Quotes and backslashes are dropped before the
+    # match, as sshd takes them away from a keyword.
+    for f in "$cfg" "$dir"/*; do
+        [ -f "$f" ] || continue
+        hits=$(/usr/bin/awk -v q="'" '{ l = tolower($0); gsub(/["\\]/, "", l); gsub(q, "", l) }
+            l ~ /^[ \t]*authorizedkeyscommand(user)?([ \t=]|$)/ { print FNR }' "$f") || {
+            say "could not read $f, so sshd is unchanged."
+            exit 0
+        }
+        if [ -n "$hits" ]; then
+            for n in $hits; do say "$f:$n sets AuthorizedKeysCommand or AuthorizedKeysCommandUser."; done
+            say "sshd's configuration already sets them, so sshd is unchanged."
+            exit 0
+        fi
+    done
+    if ! err=$(/usr/sbin/sshd -G 2>&1 >/dev/null); then
+        say "sshd's configuration does not validate, so sshd is unchanged: $err"
+        exit 0
+    fi
+    tmp=$(/usr/bin/mktemp "$dir/.ec2-instance-connect.XXXXXX") || {
+        say "could not create a temporary file in $dir, so sshd is unchanged."
+        exit 0
+    }
+    # ln fails, rather than replace it, if a file was put there meanwhile.
+    if ! { printf '%s\n' "$ours" > "$tmp" && /usr/sbin/chown root:wheel "$tmp" && /bin/chmod 0644 "$tmp" &&
+            /bin/ln "$tmp" "$dropin"; }; then
+        /bin/rm -f "$tmp"
+        say "could not write $dropin, so sshd is unchanged."
+        exit 0
+    fi
+    /bin/rm -f "$tmp"
+    new=1
+fi
+if ! active; then
+    if [ "$new" = 0 ]; then
+        say "with $dropin, sshd does not run the agent as $usr; inspect the effective AuthorizedKeysCommand and AuthorizedKeysCommandUser with: sudo sshd -G"
+    elif /bin/rm -f "$dropin"; then
+        say "with $dropin, sshd would not run the agent as $usr, so the drop-in was removed again; check that $cfg includes $dir/*."
+    else
+        say "with $dropin, sshd would not run the agent as $usr, and the drop-in could not be removed; delete it."
+        exit 1
+    fi
+fi
+exit 0

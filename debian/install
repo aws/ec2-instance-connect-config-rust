@@ -1,0 +1,7 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+target/release/eic_run_authorized_keys usr/libexec/ec2-instance-connect/
+# sshd reads it through the Include of /etc/ssh/sshd_config.d/*.conf in
+# Ubuntu's sshd_config. Files in /etc are conffiles.
+debian/60-ec2-instance-connect.conf etc/ssh/sshd_config.d/

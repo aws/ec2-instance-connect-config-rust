@@ -1,0 +1,5 @@
+ec2-instance-connect (3.0.0) unstable; urgency=medium
+
+  * Rewrite the agent in Rust.
+
+ -- Amazon EC2 Instance Connect <ec2-instance-connect-open-source@amazon.com>  Mon, 21 Dec 2026 08:00:00 +0000

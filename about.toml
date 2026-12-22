@@ -1,0 +1,18 @@
+# cargo-about configuration for THIRD-PARTY-LICENSES, written by
+# bin/make_sources.sh. cargo-about lists the crates a build or test of the agent
+# uses on any platform. The script appends the remaining crates in the vendor
+# tarball, each with its own licence files.
+# The accepted licences are the ones deny.toml allows.
+# For a crate offered under several licences, the first accepted one in
+# this list is used.
+accepted = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+]
+
+# The agent itself is not third-party software.
+[private]
+ignore = true

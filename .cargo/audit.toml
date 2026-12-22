@@ -1,0 +1,6 @@
+# cargo-audit configuration. Every suppression here must also appear in
+# deny.toml with the same rationale and review date. scripts/check.sh fails
+# once a review date has passed.
+
+[advisories]
+ignore = []

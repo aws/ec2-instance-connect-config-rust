@@ -1,0 +1,7 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# The system user sshd runs the agent as. It has no password, no home
+# directory and no login shell.
+#Type Name                 ID  GECOS                  Home directory  Shell
+u     ec2-instance-connect -   "EC2 Instance Connect" /nonexistent    -
