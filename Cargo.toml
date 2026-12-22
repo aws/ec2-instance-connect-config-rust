@@ -17,7 +17,7 @@ path = "src/lib.rs"
 
 [dependencies]
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
-const-oid = { version = "0.9", default-features = false, features = ["db"] }
+const-oid = { version = "0.10", default-features = false, features = ["db"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 regex-lite = { version = "0.1", default-features = false, features = ["std", "string"] }

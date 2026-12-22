@@ -301,7 +301,7 @@ name = "ec2-instance-connect"
 version = "3.0.0"
 dependencies = [
  "base64",
- "const-oid 0.9.6",
+ "const-oid 0.10.3",
  "nix",
  "p256",
  "p384",
